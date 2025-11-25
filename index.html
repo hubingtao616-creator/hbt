@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title></title>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            overflow: hidden;
+            background: #000;
+            touch-action: none;
+            font-family: 'Noto Sans SC', 'Microsoft YaHei', 'Heiti SC', sans-serif;
+            user-select: none;
+        }
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            z-index: 1;
+        }
+        #msgUI {
+            position: fixed;
+            bottom: max(20px, env(safe-area-inset-bottom, 20px));
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 999;
+            background: rgba(10,0,40,0.85);
+            padding: 14px 24px;
+            border-radius: 30px;
+            border: 1px solid rgba(100,180,255,0.7);
+            backdrop-filter: blur(16px);
+            box-shadow: 0 0 35px rgba(100,180,255,0.5);
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-width: 300px;
+            max-width: 90vw;
+        }
+        #msgInput {
+            background: transparent;
+            border: none;
+            color: #e6ffff;
+            font-size: 17px;
+            outline: none;
+            width: 100%;
+            flex: 1;
+            padding: 4px 0;
+            font-family: 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+        }
+        #msgInput::placeholder {
+            color: rgba(160,230,255,0.6);
+        }
+        #sendBtn {
+            padding: 10px 22px;
+            background: rgba(100,160,255,0.95);
+            color: white;
+            border: none;
+            border-radius: 20px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: all 0.25s;
+            white-space: nowrap;
+        }
+        #sendBtn:disabled {
+            background: rgba(100,160,255,0.3);
+            cursor: not-allowed;
+            transform: none;
+            opacity: 0.7;
+        }
+        #sendBtn:active:not(:disabled) { transform: scale(0.92); }
+        #msgCount {
+            color: rgba(160,230,255,0.8);
+            font-size: 14px;
+            margin-left: 4px;
+        }
+        @media (max-width: 480px) {
+            #msgUI { padding: 12px 18px; gap: 10px; }
+            #msgInput { font-size: 16px; }
+            #sendBtn { padding: 9px 16px; font-size: 15px; }
+            #msgCount { font-size: 13px; }
+        }
+        .keyboard-open #msgUI {
+            bottom: env(safe-area-inset-bottom, 20px) + 10px;
+        }
+    </style>
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+</head>
+<body>
+    <div id="canvas-container"></div>
+    <div id="msgUI">
+        <!-- 输入框占位符：HTML实体编码（标准中文显示方式） -->
+        <input id="msgInput" type="text" 
+               placeholder="&#x8F93;&#x5165;&#x7559;&#x8A00;&#xFF08;1-15&#x5B57;&#xFF0C;&#x652F;&#x6301;emoji&#xFF09;" 
+               maxlength="15">
+        <span id="msgCount">(0/20)</span>
+        <!-- 发送按钮：HTML实体编码 -->
+        <button id="sendBtn" disabled>&#x53D1;&#x9001;</button>
+    </div>
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+        const CONFIG = {
+            blackHoleSize: 1.5,
+            accretionDiskParticles: 38000,
+            starCount: 6000,
+            maxMessages: 20,
+            textFadeInDuration: 1.2,
+            textLifetimeMin: 10,
+            textLifetimeMax: 20,
+            textBaseHeight: 2.2,
+            textStrokeWidth: 8,
+        };
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 5, 12);
+
+        const renderer = new THREE.WebGLRenderer({ 
+            antialias: true, 
+            alpha: true, 
+            powerPreference: "high-performance" 
+        });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.renderOrder = 0;
+        document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.08;
+        controls.rotateSpeed = 0.4;
+        controls.zoomSpeed = 0.3;
+        controls.autoRotate = true;
+        controls.autoRotateSpeed = 0.5;
+        controls.minDistance = 6;
+        controls.maxDistance = 30;
+        controls.target.set(0, 0.5, 0);
+        controls.enablePan = false;
+
+        const composer = new EffectComposer(renderer);
+        composer.addPass(new RenderPass(scene, camera));
+        const bloomPass = new UnrealBloomPass(
+            new THREE.Vector2(window.innerWidth, window.innerHeight),
+            1.3, 0.4, 0.15
+        );
+        composer.addPass(bloomPass);
+
+        // 创建黑洞
+        function createBlackHole() {
+            const blackHole = new THREE.Mesh(
+                new THREE.SphereGeometry(CONFIG.blackHoleSize, 64, 64),
+                new THREE.MeshBasicMaterial({ color: 0x000000 })
+            );
+            scene.add(blackHole);
+            return blackHole;
+        }
+
+        // 创建吸积盘
+        function createAccretionDisk() {
+            const particlesGeometry = new THREE.BufferGeometry();
+            const posArray = new Float32Array(CONFIG.accretionDiskParticles * 3);
+            const colorArray = new Float32Array(CONFIG.accretionDiskParticles * 3);
+            const sizesArray = new Float32Array(CONFIG.accretionDiskParticles);
+            const colorInside = new THREE.Color('#ff4400');
+            const colorOutside = new THREE.Color('#0088ff');
+
+            for (let i = 0; i < CONFIG.accretionDiskParticles; i++) {
+                const i3 = i * 3;
+                const radius = 1.6 + Math.random() * 5.8;
+                const angle = Math.random() * Math.PI * 2;
+                const spiral = (radius - 1.6) * 0.5;
+                const spread = (Math.random() - 0.5) * 0.25 * radius;
+                
+                posArray[i3] = Math.cos(angle + spiral) * radius;
+                posArray[i3 + 1] = spread;
+                posArray[i3 + 2] = Math.sin(angle + spiral) * radius;
+
+                const mixedColor = colorInside.clone().lerp(colorOutside, (radius - 1.6) / 5.8);
+                colorArray[i3] = mixedColor.r;
+                colorArray[i3 + 1] = mixedColor.g;
+                colorArray[i3 + 2] = mixedColor.b;
+
+                sizesArray[i] = Math.random();
+            }
+
+            particlesGeometry.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+            particlesGeometry.setAttribute('color', new THREE.BufferAttribute(colorArray, 3));
+            particlesGeometry.setAttribute('size', new THREE.BufferAttribute(sizesArray, 1));
+
+            const particlesMaterial = new THREE.PointsMaterial({
+                size: 0.05,
+                vertexColors: true,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                transparent: true,
+                opacity: 0.9,
+                renderOrder: 5
+            });
+
+            const accretionDisk = new THREE.Points(particlesGeometry, particlesMaterial);
+            scene.add(accretionDisk);
+            return accretionDisk;
+        }
+
+        // 创建星空
+        function createStarField() {
+            const starGeometry = new THREE.BufferGeometry();
+            const starPos = new Float32Array(CONFIG.starCount * 3);
+            for (let i = 0; i < starPos.length; i++) {
+                starPos[i] = (Math.random() - 0.5) * 200;
+            }
+            starGeometry.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+
+            const stars = new THREE.Points(starGeometry, new THREE.PointsMaterial({
+                size: 0.12,
+                color: 0xffffff,
+                transparent: true,
+                opacity: 0.8,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false
+            }));
+            scene.add(stars);
+            return stars;
+        }
+
+        const blackHole = createBlackHole();
+        const accretionDisk = createAccretionDisk();
+        const stars = createStarField();
+
+        // 消息处理
+        const messageGroup = new THREE.Group();
+        scene.add(messageGroup);
+        const messages = [];
+        const msgInput = document.getElementById('msgInput');
+        const sendBtn = document.getElementById('sendBtn');
+        const msgCount = document.getElementById('msgCount');
+
+        // 创建文字精灵
+        function createTextSprite(text) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            const fontSize = 128;
+
+            ctx.font = `900 ${fontSize}px 'Noto Sans SC', 'Microsoft YaHei', sans-serif`;
+            const textMetrics = ctx.measureText(text);
+            const textWidth = textMetrics.width;
+            
+            const padding = fontSize * 0.3;
+            canvas.width = Math.ceil(textWidth) + padding * 2;
+            canvas.height = fontSize * 1.8;
+
+            ctx.font = `900 ${fontSize}px 'Noto Sans SC', 'Microsoft YaHei', sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            ctx.strokeStyle = '#000000';
+            ctx.lineWidth = CONFIG.textStrokeWidth;
+            ctx.lineJoin = 'round';
+            ctx.strokeText(text, canvas.width / 2, canvas.height / 2);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+
+            const texture = new THREE.CanvasTexture(canvas);
+            texture.minFilter = THREE.LinearFilter;
+            texture.magFilter = THREE.LinearFilter;
+            texture.needsUpdate = true;
+
+            const material = new THREE.SpriteMaterial({
+                map: texture,
+                transparent: true,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                opacity: 0,
+                renderOrder: 10
+            });
+
+            const sprite = new THREE.Sprite(material);
+            const aspect = canvas.width / canvas.height;
+            const baseHeight = window.innerWidth < 768 ? 1.6 : CONFIG.textBaseHeight;
+            sprite.scale.set(baseHeight * aspect, baseHeight, 1);
+
+            return sprite;
+        }
+
+        // 添加消息
+        function addMessage() {
+            const text = msgInput.value.trim();
+            if (!text) return;
+
+            if (messages.length >= CONFIG.maxMessages) {
+                const oldestMsg = messages.shift();
+                messageGroup.remove(oldestMsg);
+                oldestMsg.material.map.dispose();
+                oldestMsg.material.dispose();
+            }
+
+            const sprite = createTextSprite(text);
+            const startRadius = 2 + Math.random() * 5;
+            const startHeight = 7 + Math.random() * 3;
+            const tiltAngle = Math.random() * Math.PI * 0.6 - Math.PI * 0.3;
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 0.15 + Math.random() * 0.2;
+
+            sprite.position.x = Math.cos(angle) * startRadius;
+            sprite.position.z = Math.sin(angle) * startRadius;
+            sprite.position.y = startHeight;
+
+            sprite.userData = {
+                startRadius,
+                currentRadius: startRadius,
+                baseAngle: angle,
+                tiltAngle,
+                speed,
+                birth: performance.now() / 1000,
+                lifetime: CONFIG.textLifetimeMin + Math.random() * (CONFIG.textLifetimeMax - CONFIG.textLifetimeMin),
+                fadeInDuration: CONFIG.textFadeInDuration,
+                initialScale: sprite.scale.clone(),
+                startHeight
+            };
+
+            messageGroup.add(sprite);
+            messages.push(sprite);
+            msgInput.value = '';
+            updateMsgCount();
+        }
+
+        // 更新消息计数
+        function updateMsgCount() {
+            msgCount.textContent = `(${messages.length}/${CONFIG.maxMessages})`;
+        }
+
+        // 输入框状态监听
+        function handleInputChange() {
+            const hasText = msgInput.value.trim().length > 0;
+            sendBtn.disabled = !hasText;
+        }
+
+        // 键盘适配
+        function adaptToKeyboard() {
+            const isKeyboardOpen = window.innerHeight < window.screen.height * 0.8;
+            document.body.classList.toggle('keyboard-open', isKeyboardOpen);
+        }
+
+        // 事件绑定
+        sendBtn.addEventListener('click', addMessage);
+        msgInput.addEventListener('keypress', (e) => e.key === 'Enter' && addMessage());
+        msgInput.addEventListener('input', handleInputChange);
+        window.addEventListener('resize', adaptToKeyboard);
+        msgInput.addEventListener('focus', adaptToKeyboard);
+        msgInput.addEventListener('blur', () => setTimeout(adaptToKeyboard, 300));
+
+        // 动画循环
+        const clock = new THREE.Clock();
+        function animate() {
+            const elapsed = clock.getElapsedTime();
+            const now = performance.now() / 1000;
+
+            // 吸积盘旋转动画
+            accretionDisk.rotation.y = -elapsed * 0.15;
+            const pos = accretionDisk.geometry.attributes.position.array;
+            for (let i = 0; i < CONFIG.accretionDiskParticles; i++) {
+                const i3 = i * 3;
+                pos[i3 + 1] += Math.sin(elapsed * 2 + pos[i3]) * 0.0025;
+            }
+            accretionDisk.geometry.attributes.position.needsUpdate = true;
+
+            // 星空缓慢旋转
+            stars.rotation.y = elapsed * 0.02;
+
+            // 消息文字动画
+            for (let i = messages.length - 1; i >= 0; i--) {
+                const sprite = messages[i];
+                const data = sprite.userData;
+                const age = now - data.birth;
+                const lifetimeProgress = Math.min(age / data.lifetime, 1);
+                const fadeInProgress = Math.min(age / data.fadeInDuration, 1);
+
+                // 透明度渐变
+                let opacity = 1;
+                if (age < data.fadeInDuration) {
+                    opacity = fadeInProgress;
+                } else {
+                    opacity = 1 - Math.pow(lifetimeProgress, 1.5);
+                }
+                sprite.material.opacity = opacity;
+
+                // 轨道旋转与收缩
+                data.baseAngle += data.speed * 0.01 * (1 + lifetimeProgress * 2);
+                data.currentRadius = data.startRadius * (1 - lifetimeProgress * 0.95);
+                const wave = Math.sin(data.baseAngle * 2 + elapsed * 3) * (1 - lifetimeProgress) * 1.2;
+                sprite.position.x = Math.cos(data.baseAngle) * data.currentRadius;
+                sprite.position.z = Math.sin(data.baseAngle) * data.currentRadius;
+                sprite.position.y = data.startHeight * (1 - lifetimeProgress) + wave + Math.sin(data.tiltAngle) * (1 - lifetimeProgress);
+
+                // 缩放动画
+                const scaleFactor = 1.2 - lifetimeProgress * 1.0;
+                sprite.scale.set(
+                    data.initialScale.x * scaleFactor,
+                    data.initialScale.y * scaleFactor,
+                    1
+                );
+
+                // 轻微旋转
+                sprite.rotation.z = lifetimeProgress * 0.8 + Math.sin(elapsed) * 0.1;
+
+                // 始终面向相机
+                sprite.lookAt(camera.position);
+
+                // 生命周期结束移除
+                if (lifetimeProgress >= 1) {
+                    messageGroup.remove(sprite);
+                    sprite.material.map.dispose();
+                    sprite.material.dispose();
+                    messages.splice(i, 1);
+                    updateMsgCount();
+                }
+            }
+
+            controls.update();
+            composer.render();
+            requestAnimationFrame(animate);
+        }
+
+        // 窗口大小适配
+        function handleResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        }
+        window.addEventListener('resize', handleResize);
+
+        // 初始化
+        animate();
+        updateMsgCount();
+
+       // 自动发送文字（Unicode转义）
+        setTimeout(() => {
+            msgInput.value = "\u53d1\u5e03\u4e00\u6761\u7559\u8a00\u5427\ud83d\ude00"; // "发布一条留言吧"
+            addMessage();
+        }, 1800);
+        setTimeout(() => {
+            msgInput.value = "\u5b83\u4f1a\u6162\u6162\u6d88\u5931\ud83d\ude0e"; // "它会慢慢消失"
+            addMessage();
+        }, 5800);
+    </script>
+</body>
+</html>
